@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Image Tracking AR — Single File (MindAR + AR.js)</title>
+
+  <!-- A-Frame -->
+  <script src="https://aframe.io/releases/1.4.1/aframe.min.js"></script>
+
+  <!-- MindAR (A-Frame integration) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/mind-ar@1.1.6/dist/mindar-image.prod.css" />
+  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.1.6/dist/mindar-image-aframe.prod.js"></script>
+
+  <!-- AR.js (for the Hiro marker fallback) -->
+  <script src="https://raw.githack.com/AR-js-org/AR.js/master/aframe/build/aframe-ar.js"></script>
+
+  <style>
+    body, html { margin:0; padding:0; height:100%; font-family: Arial, sans-serif; background: #111; color: #fff; }
+    .ui { position: absolute; z-index: 20; left: 12px; top: 12px; display:flex; gap:8px; align-items:center; }
+    .ui button { padding:8px 10px; border-radius:6px; border:none; cursor:pointer; font-weight:600; }
+    .ui .note { font-size:13px; opacity:0.9; margin-left:8px; color:#eaeaea; }
+    .hint { position: absolute; z-index:20; right:12px; bottom:12px; background: rgba(0,0,0,0.45); padding:8px 10px; border-radius:6px; font-size:13px; }
+    /* hide scenes at start, we toggle them via JS */
+    #mindarScene, #arjsScene { width:100%; height:100%; display:none; }
+    /* small loader style from mindar CSS is included by their stylesheet */
+  </style>
+</head>
+<body>
+  <div class="ui">
+    <button id="btnMind">Image Tracking (MindAR)</button>
+    <button id="btnHiro">Marker (Hiro) Quick Test</button>
+    <button id="btnStop">Stop AR</button>
+    <div class="note">Place <code>assets/targets/target.mind</code> to use MindAR mode.</div>
+  </div>
+
+  <div id="mindarScene">
+    <!-- MindAR scene: requires a .mind file at assets/targets/target.mind -->
+    <a-scene
+      mindar-image="imageTargetSrc: assets/targets/target.mind; maxTrack: 1; uiLoading: yes; uiScanning: yes; uiError: yes;"
+      vr-mode-ui="enabled: false"
+      embedded
+      color-space="sRGB"
+      renderer="antialias: true;"
+    >
+      <a-entity camera></a-entity>
+
+      <!-- Target 0 content -->
+      <a-entity mindar-image-target="targetIndex: 0">
+        <!-- Hosted glTF model (Avocado sample). Replace with local model if you want. -->
+        <a-entity
+          gltf-model="https://cdn.jsdelivr.net/gh/KhronosGroup/glTF-Sample-Models@master/2.0/Avocado/glTF-Binary/Avocado.glb"
+          scale="0.05 0.05 0.05"
+          position="0 0 0"
+          rotation="0 0 0"
+          animation-mixer
+        ></a-entity>
+
+        <!-- A simple fallback box to visualize placement -->
+        <a-box position="0 -0.25 0" scale="0.5 0.5 0.5" material="metalness:0.2; roughness:0.6"></a-box>
+      </a-entity>
+
+      <a-entity light="type: ambient; intensity: 0.9"></a-entity>
+      <a-entity light="type: directional; intensity: 0.6" position="0 1 1"></a-entity>
+
+    </a-scene>
+  </div>
+
+  <div id="arjsScene">
+    <!-- AR.js Hiro marker scene: works out-of-the-box -->
+    <a-scene embedded arjs='sourceType: webcam; debugUIEnabled: false;'>
+      <a-marker preset="hiro">
+        <!-- same glTF model as above -->
+        <a-entity
+          gltf-model="https://cdn.jsdelivr.net/gh/KhronosGroup/glTF-Sample-Models@master/2.0/Avocado/glTF-Binary/Avocado.glb"
+          scale="0.05 0.05 0.05"
+          position="0 0 0"
+          rotation="0 0 0"
+          animation-mixer
+        ></a-entity>
+
+        <a-box position="0 0.5 0" scale="0.5 0.5 0.5"></a-box>
+      </a-marker>
+
+      <a-entity camera></a-entity>
+    </a-scene>
+  </div>
+
+  <div class="hint">
+    How to run: <code>python -m http.server 8000</code> → open <code>http://localhost:8000</code>. Allow camera access.
+  </div>
+
+  <script>
+    // UI buttons
+    const btnMind = document.getElementById('btnMind');
+    const btnHiro = document.getElementById('btnHiro');
+    const btnStop = document.getElementById('btnStop');
+    const mindarSceneContainer = document.getElementById('mindarScene');
+    const arjsSceneContainer = document.getElementById('arjsScene');
+
+    // references to A-Frame scene elements (populated after we show)
+    let mindarAframeScene = null;
+    let arjsAframeScene = null;
+
+    // helper to stop all AR sessions and hide scenes
+    async function stopAll() {
+      // Stop MindAR if running
+      try {
+        if (mindarAframeScene && mindarAframeScene.components && mindarAframeScene.components['mindar-image']) {
+          await mindarAframeScene.components['mindar-image'].stop();
+        }
+      } catch(e){ console.warn('MindAR stop error', e); }
+      // For AR.js, remove camera stream by pausing the scene
+      try {
+        if (arjsAframeScene) {
+          const arSystem = arjsAframeScene.systems['arjs-system'];
+          if (arSystem && arSystem.arController && arSystem.arController.camera) {
+            // no standard stop API; just pause A-Frame scene
+            arjsAframeScene.pause();
+          }
+        }
+      } catch(e){ console.warn('AR.js stop error', e); }
+
+      // hide both containers
+      mindarSceneContainer.style.display = 'none';
+      arjsSceneContainer.style.display = 'none';
+    }
+
+    // Start MindAR mode (if .mind file present)
+    async function startMindAR() {
+      await stopAll();
+      // show container
+      mindarSceneContainer.style.display = 'block';
+      arjsSceneContainer.style.display = 'none';
+
+      // initialize scene reference
+      mindarAframeScene = mindarSceneContainer.querySelector('a-scene');
+
+      // Try starting MindAR component
+      try {
+        const mindarComponent = mindarAframeScene.components['mindar-image'];
+        if (mindarComponent && mindarComponent.start) {
+          await mindarComponent.start();
+        } else {
+          // If component not found or failed, show helpful error
+          alert('MindAR component not ready. Make sure assets/targets/target.mind exists and is reachable.');
+        }
+      } catch (err) {
+        console.error('Failed to start MindAR:', err);
+        alert('Could not start MindAR. Check console for details and ensure your .mind file is at assets/targets/target.mind and served by your webserver.');
+      }
+    }
+
+    // Start AR.js (hiro) mode
+    async function startHiro() {
+      await stopAll();
+      arjsSceneContainer.style.display = 'block';
+      mindarSceneContainer.style.display = 'none';
+      arjsAframeScene = arjsSceneContainer.querySelector('a-scene');
+      try {
+        // resume A-Frame scene if paused
+        arjsAframeScene.play();
+      } catch(e) { console.warn('Could not play AR.js scene', e); }
+    }
+
+    // wire buttons
+    btnMind.addEventListener('click', () => startMindAR());
+    btnHiro.addEventListener('click', () => startHiro());
+    btnStop.addEventListener('click', () => stopAll());
+
+    // Auto-select: if target.mind exists, you can auto-start, but we avoid network checks.
+    // Instead, start in Hiro mode by default (fast test).
+    window.addEventListener('load', () => {
+      // default to Hiro quick test so users see something immediately
+      startHiro();
+    });
+  </script>
+</body>
+</html>
